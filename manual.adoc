@@ -1,0 +1,660 @@
+= FLAME 2.3 — полное руководство пользователя
+:toc: left
+:toclevels: 3
+:sectnums:
+:icons: font
+:source-highlighter: highlight.js
+:experimental:
+
+== О документе
+
+Руководство описывает **все программы FLAME 2.3** (Flow-Level Anomaly Modeling Engine, ETH Zurich), их синтаксис, типовые сценарии и Python-модели.
+
+Данная версия ориентирована на каталог **`flame-2.3modified`** — исходники с патчами для Ubuntu 18.04 (см. `PATCHES.txt`).
+
+Официальный сайт (архив): https://flame.ee.ethz.ch/
+
+[IMPORTANT]
+====
+FLAME работает **только под Linux**. Программы общаются через **именованные каналы (FIFO)**. Запускайте из терминала в Linux или VM (VirtualBox, WSL не всегда подходит для FIFO между процессами).
+====
+
+== Основные понятия
+
+=== Flow (поток)
+
+Одна запись о сетевом соединении между двумя хостами:
+
+* IP источника и назначения (IPv4)
+* порты
+* протокол (TCP=6, UDP=17, ICMP=1)
+* число пакетов и байт
+* время начала и окончания (миллисекунды с 1970-01-01)
+
+=== Трейс (flow trace)
+
+Файл с большим числом flows подряд — обычно экспорт **NetFlow** или **IPFIX** с маршрутизатора или коллектора.
+
+=== Named pipe (FIFO)
+
+Специальный файл-«труба» в Linux. Один процесс **пишет** flows в pipe, другой **читает**. Создание:
+
+[source,bash]
+----
+mkfifo pipe1
+----
+
+Удаление после работы:
+
+[source,bash]
+----
+rm -f pipe1
+----
+
+=== Python-модель
+
+Скрипт на **Python 2.7**, описывающий правила генерации или изменения flows. FLAME встраивает Python через Boost.Python.
+
+== Состав FLAME: 9 программ
+
+После `make install` все утилиты находятся в `/usr/local/bin/` (или `$prefix/bin`).
+
+[cols="2,3", options="header"]
+|===
+| Программа | Назначение
+
+| `Netflowv5Reader`
+| Файл(ы) NetFlow v5 → поток flows в pipe
+
+| `Netflowv5Writer`
+| Pipe → файл NetFlow v5
+
+| `Netflowv9Reader`
+| Файл(ы) NetFlow v9 → pipe
+
+| `Netflowv9Writer`
+| Pipe → файл NetFlow v9
+
+| `IPFixReader`
+| Файл(ы) IPFIX → pipe (опционально: сокеты, openIMP)
+
+| `IPFixWriter`
+| Pipe → файл IPFIX (опционально: сокеты)
+
+| `FlowGenerator`
+| Python-модель → синтетические flows в pipe
+
+| `FlowModifier`
+| Pipe → фильтрация/изменение flows → другой pipe (Python)
+
+| `FlowMerger`
+| Несколько pipes → один pipe (слияние по времени)
+|===
+
+Префиксы в логах: `NR` (Netflow Reader), `NW` (Netflow Writer), `FG` (Flow Generator), `FM` (Flow Merger), `NM` (Flow Modifier / «Netflow Modifier»).
+
+== Перед первым запуском
+
+=== Переменная окружения
+
+Для программ с Python (`FlowGenerator`, `FlowModifier`):
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+----
+
+Добавьте в `~/.bashrc`, чтобы не вводить каждый раз:
+
+[source,bash]
+----
+echo 'export PYTHONHOME=/usr' >> ~/.bashrc
+source ~/.bashrc
+----
+
+=== Рабочий каталог для Python-скриптов
+
+Скрипты используют `import flame` из файла `test/flame.py`. Запускайте `FlowGenerator` / `FlowModifier` **из каталога, где лежит скрипт**, или добавьте путь:
+
+[source,python]
+----
+import sys
+sys.path.append(".")
+import flame
+----
+
+== Программы чтения и записи файлов
+
+=== Netflowv5Reader
+
+**Назначение:** прочитать один или несколько файлов NetFlow **version 5** и отправить flows в pipe.
+
+**Синтаксис:**
+
+[source,text]
+----
+Netflowv5Reader <файл1> [файл2 ...] <выходной_pipe>
+----
+
+**Примеры:**
+
+[source,bash]
+----
+mkfifo outpipe
+Netflowv5Reader background.dat.bz2 outpipe
+Netflowv5Reader part1.dat.bz2 part2.dat.bz2 outpipe
+----
+
+**Поддерживаемые файлы:**
+
+* без сжатия
+* `.gz` (gzip)
+* `.bz2` (bzip2)
+
+**Примечания:**
+
+* Последний аргумент — **всегда** имя pipe, не файл.
+* Reader блокируется, пока кто-то не откроет pipe на чтение.
+
+=== Netflowv5Writer
+
+**Назначение:** читать flows из pipe и записать NetFlow v5.
+
+**Синтаксис:**
+
+[source,text]
+----
+Netflowv5Writer <входной_pipe> <префикс_выходного_файла>
+----
+
+**Пример:**
+
+[source,bash]
+----
+mkfifo inpipe
+Netflowv5Writer inpipe /tmp/output/mytrace
+----
+
+Writer создаёт файлы по шаблону префикса (см. исходники; для v5 — обычно один выходной файл с сжатием в зависимости от реализации).
+
+=== Netflowv9Reader
+
+**Синтаксис:** аналогично v5:
+
+[source,text]
+----
+Netflowv9Reader <файл1> [файл2 ...] <выходной_pipe>
+----
+
+NetFlow v9 использует **шаблоны полей** (templates); reader разбирает их автоматически.
+
+=== Netflowv9Writer
+
+**Синтаксис:**
+
+[source,text]
+----
+Netflowv9Writer <входной_pipe> <префикс_выходного_файла>
+----
+
+**Важно про имена файлов:**
+
+Writer **добавляет** к префиксу номер и расширение `.dat.bz2`. То же правило для **`Netflowv5Writer`**.
+
+[source,text]
+----
+Префикс:         /tmp/flame_test_out
+Итоговый файл:   /tmp/flame_test_out1.dat.bz2
+
+Префикс:         /tmp/flame_test_out.dat   ← не рекомендуется
+Итоговый файл:   /tmp/flame_test_out.dat1.dat.bz2
+----
+
+**Рекомендация:** передавайте префикс **без** `.dat.bz2`, например `/tmp/myoutput` или `mytrace`.
+
+При нескольких «логических» файлах в одном потоке (специальная запись «конец файла») writer создаёт `mytrace2.dat.bz2`, `mytrace3.dat.bz2` и т.д.
+
+=== Готовый скрипт generate.sh
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-2.3modified/test
+export EXEDIR=/usr/local/bin
+mkfifo pipe1
+$EXEDIR/FlowGenerator pipe1 generate.py &
+$EXEDIR/Netflowv9Writer pipe1 /tmp/generate_out
+rm -f pipe1
+----
+
+=== IPFixReader
+
+**Назначение:** чтение **IPFIX** (современный стандарт потоковых данных, преемник NetFlow v9).
+
+**Синтаксис (файлы → pipe):**
+
+[source,text]
+----
+IPFixReader <файл1> [файл2 ...] <выходной_pipe>
+----
+
+**С openIMP** (интеграция с инструментом openIMP):
+
+[source,text]
+----
+IPFixReader -openIMP <файл1> [файл2 ...] <выходной_pipe>
+----
+
+**С сокетами** (продвинутый режим):
+
+[source,text]
+----
+IPFixReader -in_socket <порт> <выходной_pipe>
+IPFixReader -openIMP -in_socket <порт> <выходной_pipe>
+IPFixReader <файлы...> -out_socket <IP> <порт>
+----
+
+Справка: `IPFixReader -h`
+
+=== IPFixWriter
+
+**Синтаксис:**
+
+[source,text]
+----
+IPFixWriter <входной_pipe> <выходной_файл>
+IPFixWriter -in_socket <порт> <выходной_файл>
+IPFixWriter <входной_pipe> -out_socket <IP> <порт>
+----
+
+Справка: `IPFixWriter -h`
+
+== FlowGenerator — генерация синтетических flows
+
+=== Синтаксис
+
+[source,text]
+----
+FlowGenerator <выходной_pipe> <script.py>
+----
+
+**Пример:**
+
+[source,bash]
+----
+mkfifo pipe1
+FlowGenerator pipe1 generate.py &
+Netflowv9Writer pipe1 /tmp/synthetic_out
+----
+
+=== Требования к script.py
+
+1. Язык: **Python 2.7**
+2. В скрипте **обязателен** класс с именем **`Generator`**, наследующий `FlowGenerator`
+3. Метод **`pygetFlow(self)`** вызывается в цикле; внутри нужно вызвать `self.getFlow(...)` с параметрами flow
+4. Для остановки: **`self.stop()`**
+
+**Минимальный каркас:**
+
+[source,python]
+----
+import sys
+sys.path.append(".")
+import flame
+
+class Generator(FlowGenerator):
+    def pygetFlow(self):
+        self.getFlow(
+            addr, dstAddr,           # uint32 IP (host byte order)
+            port, dstPort,           # uint16
+            dPkts, dOctets,          # uint64
+            first, last,             # uint64, миллисекунды Unix*1000
+            tcpFlags,                # uint8
+            prot                     # uint8: flame.TCP или flame.UDP
+        )
+        # self.stop()  # когда flows закончились
+----
+
+=== Параметры getFlow
+
+[cols="1,2", options="header"]
+|===
+| Параметр | Описание
+
+| `addr`, `dstAddr`
+| IP в числовом виде; конвертация: `flame.ip2int("1.2.3.4")`
+
+| `port`, `dstPort`
+| Порты TCP/UDP
+
+| `dPkts`, `dOctets`
+| Число пакетов и байт в flow
+
+| `first`, `last`
+| Начало и конец flow (мс); `flame.time2ms("2007-08-20 00:16:00")`
+
+| `tcpFlags`
+| Флаги TCP (0 для UDP)
+
+| `prot`
+| `flame.TCP` (6) или `flame.UDP` (17)
+|===
+
+=== Пример generate.py
+
+См. `test/generate.py` в `flame-2.3modified`. Модель имитирует скан-подобный трафик: меняет IP назначения, inter-arrival time и т.д.
+
+**Совет:** для тихого теста закомментируйте `flow.displayFlowHR()` и уменьшите `MAX_FLOWS`:
+
+[source,python]
+----
+MAX_FLOWS = 100
+----
+
+== FlowModifier — изменение и удаление flows
+
+=== Синтаксис
+
+[source,text]
+----
+FlowModifier <входной_pipe> <выходной_pipe> <script.py>
+----
+
+**Пример:**
+
+[source,bash]
+----
+mkfifo pipe1 pipe2
+Netflowv9Reader trace.dat.bz2 pipe1 &
+FlowModifier pipe1 pipe2 modify.py &
+Netflowv9Writer pipe2 /tmp/modified_out
+----
+
+=== Требования к script.py
+
+1. Класс **`Modifier`**, наследник `FlowModifier`
+2. Метод **`pymodify(self)`** — вызывается для **каждого** входящего flow
+
+=== Чтение текущего flow
+
+В `pymodify()` доступны геттеры:
+
+[source,python]
+----
+self.get_addr()      # IP источника (uint32)
+self.get_dstAddr()   # IP назначения
+self.get_port()
+self.get_dstPort()
+self.get_dPkts()
+self.get_dOctets()
+self.get_start()     # время начала (мс)
+self.get_end()       # время окончания (мс)
+self.get_tcpFlags()
+self.get_prot()      # 6=TCP, 17=UDP
+
+# Октеты IP-адреса (для правил «если первый октет == 129»):
+self.get_addr1()     # первый октет src IP
+self.get_addr2() ...
+self.get_dstAddr1()  # первый октет dst IP
+----
+
+=== Изменение или удаление flow
+
+Метод **`modify(out, addr, dstAddr, port, dstPort, dPkts, dOctets, first, last, tcpFlags, prot)`**:
+
+* **`out = 1`** — записать flow (возможно изменённый) в выходной pipe
+* **`out = 0`** — **удалить** flow (не передавать дальше)
+
+**Пример удаления всех TCP-flows:**
+
+[source,python]
+----
+def pymodify(self):
+    flow = flame.Flow(self.get_addr(), self.get_dstAddr(), ...)
+    if self.get_prot() == flame.TCP:
+        self.modify(0, flow.addr, flow.dstAddr, ...)  # delete
+    else:
+        self.modify(1, flow.addr, flow.dstAddr, ...)  # keep
+----
+
+Удобнее обёртки как в `test/modify.py`: `modifyFlow()` / `deleteFlow()`.
+
+Дополнительно доступен **`self.ipToInt("1.2.3.4")`** — конвертация IP внутри Modifier (аналог `flame.ip2int`).
+
+[WARNING]
+====
+Для **каждого** входящего flow в `pymodify()` нужно вызвать `modify(...)` ровно один раз — с `out=1` (оставить) или `out=0` (удалить). Если ни одна ветка `if` не сработала, flow **не попадёт** в выходной pipe. В примере `modify.py` добавьте в конец:
+
+[source,python]
+----
+else:
+    self.modifyFlow(flow)   # все остальные flows — без изменений
+----
+====
+
+=== Готовый скрипт modify.sh
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-2.3modified/test
+export EXEDIR=/usr/local/bin
+mkfifo pipe1 pipe2
+$EXEDIR/Netflowv9Reader your_trace.dat.bz2 pipe1 &
+$EXEDIR/FlowModifier pipe1 pipe2 modify.py &
+$EXEDIR/Netflowv9Writer pipe2 /tmp/modified_out
+rm -f pipe1 pipe2
+----
+
+== FlowMerger — слияние потоков
+
+=== Синтаксис
+
+[source,text]
+----
+FlowMerger <выходной_pipe> <входной_pipe_1> [входной_pipe_2 ...]
+----
+
+**Первый** аргумент после имени программы — **куда писать** результат.  
+**Остальные** — **откуда читать** входные потоки.
+
+=== Правило слияния
+
+Flows объединяются по времени **окончания** (`last`): на выход идёт flow с **меньшим** `last` среди голов очередей всех входов.
+
+=== Важно
+
+* Специальные записи и bulk-data **только с первого входного pipe** (`inPipe_1`) пробрасываются дальше; с остальных входов — отбрасываются.
+* Все входные flows должны иметь **возрастающие** метки времени внутри каждого потока.
+
+== Библиотека test/flame.py
+
+Подключение в Python-скриптах:
+
+[source,python]
+----
+import sys
+sys.path.append(".")
+import flame
+----
+
+[cols="1,2", options="header"]
+|===
+| Функция / константа | Описание
+
+| `flame.ip2int("1.2.3.4")`
+| IPv4 строка → uint32
+
+| `flame.int2ip(n)`
+| uint32 → строка IPv4
+
+| `flame.time2ms("2007-08-20 00:16:00")`
+| Человекочитаемое время → миллисекунды Unix
+
+| `flame.ms2time(ms)`
+| Миллисекунды → `datetime` (UTC)
+
+| `flame.TCP`, `flame.UDP`
+| Константы протоколов 6 и 17
+
+| `flame.ran(values, probabilities)`
+| Случайный выбор из списка с весами
+
+| `flame.Flow(...)`
+| Объект flow для modify-скриптов; методы `displayFlow()`, `displayFlowHR()`
+|===
+
+== Типовые сценарии (пайплайны)
+
+=== Сценарий 1: только генерация (без фонового трейса)
+
+**Цель:** создать синтетический NetFlow v9 файл.
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-2.3modified/test
+mkfifo pipe1
+FlowGenerator pipe1 generate.py &
+Netflowv9Writer pipe1 /tmp/synthetic_out
+ls -la /tmp/synthetic_out1.dat.bz2
+rm -f pipe1
+----
+
+=== Сценарий 2: инъекция аномалии в существующий трейс
+
+**Цель:** взять реальный NetFlow v5, добавить синтетические flows, сохранить новый файл.
+
+[source,text]
+----
+[Netflowv5Reader] → pipe1 ─┐
+                            ├→ [FlowMerger] → pipe3 → [Netflowv5Writer] → файл
+[FlowGenerator]   → pipe2 ─┘
+----
+
+**Скрипт** (`test/inject.sh`):
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-2.3modified/test
+export EXEDIR=/usr/local/bin   # или путь к src/ после сборки
+
+DATA=your_trace.dat.bz2        # ваш NetFlow v5 файл
+
+mkfifo pipe1 pipe2 pipe3
+$EXEDIR/Netflowv5Reader "$DATA" pipe1 &
+$EXEDIR/FlowGenerator pipe2 generate.py &
+$EXEDIR/FlowMerger pipe3 pipe1 pipe2 &
+$EXEDIR/Netflowv5Writer pipe3 ${DATA%.dat.bz2}_inj
+rm -f pipe1 pipe2 pipe3
+----
+
+Порядок аргументов `FlowMerger`: **`pipe3 pipe1 pipe2`** — выход `pipe3`, входы `pipe1` (фон) и `pipe2` (аномалия).
+
+=== Сценарий 3: модификация / удаление flows
+
+**Цель:** прочитать трейс, удалить или изменить часть flows, записать результат.
+
+[source,text]
+----
+[Netflowv9Reader] → pipe1 → [FlowModifier] → pipe2 → [Netflowv9Writer] → файл
+----
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-2.3modified/test
+mkfifo pipe1 pipe2
+Netflowv9Reader your_trace.dat.bz2 pipe1 &
+FlowModifier pipe1 pipe2 modify.py &
+Netflowv9Writer pipe2 /tmp/modified_out
+rm -f pipe1 pipe2
+----
+
+=== Сценарий 4: конвертация формата (концептуально)
+
+NetFlow v5 → v9 напрямую одной утилитой **нет**. Цепочка:
+
+[source,text]
+----
+Netflowv5Reader file pipe1 &
+Netflowv9Writer pipe1 /tmp/converted
+----
+
+(Промежуточный формат — внутренний `FlowRecord` FLAME.)
+
+== Запуск нескольких процессов
+
+Все пайплайны используют **несколько процессов одновременно**. Типичный порядок:
+
+1. `mkfifo` — создать pipes
+2. Запустить **все** программы в **фоне** (`&`), кроме последней в цепочке (или включая writer)
+3. Дождаться завершения (статистика `NR`/`NW`/`FG` в терминале)
+4. `rm -f pipe*`
+
+**Почему зависает:** FIFO блокируется, пока **оба** конца не открыты. Если запустить только Reader без Writer/Merger — процесс ждёт.
+
+**Проверка фоновых задач:**
+
+[source,bash]
+----
+jobs
+kill %1    # остановить задачу 1
+----
+
+== Вывод программ (логи)
+
+Каждая утилита печатает префикс и статистику:
+
+[source,text]
+----
+FG: outPipe opened
+FG: Number of records processed: 100000
+NW: Number of flow records processed: 100000
+NW: Processed flow records per second: 33333.3
+----
+
+`error reading record` в конце часто означает **конец потока** (Generator остановился, pipe закрылся) — после успешной обработки всех flows это нормально.
+
+== Ограничения
+
+* **Только IPv4** в `flame.py` и моделях
+* **Python 2.7** (EOL); модифицированная сборка рассчитана на Ubuntu 18.04
+* Проект **не поддерживается** с 2010 года
+* Тестовые данные (`*.dat.bz2`) в архиве могут **отсутствовать** — нужен свой NetFlow-файл
+* FLAME **не** отправляет реальный сетевой трафик — только **офлайн-обработка файлов**
+
+== Устранение неполадок
+
+[cols="1,2", options="header"]
+|===
+| Проблема | Решение
+
+| `ImportError: __import__ not found`
+| Используйте `flame-2.3modified`, `export PYTHONHOME=/usr`, пересоберите FlowGenerator/FlowModifier
+
+| `NameError: MAX_FLOWS`
+| В generate.py: `self.MAX_FLOWS`, не `MAX_FLOWS`
+
+| `IndentationError` в .py
+| Python 2 чувствителен к табам/пробелам; используйте файлы из `test/` modified-версии
+
+| Процессы зависли
+| Запустите все звенья пайплайна; проверьте `jobs`, убейте лишние `kill %N`
+
+| Нет выходного файла
+| Проверьте префикс Writer: ищите `<prefix>1.dat.bz2` в `/tmp`
+
+| `Generator` / `Modifier` not found
+| Класс в скрипте должен называться строго `Generator` или `Modifier`
+|===
+
+== Ссылки
+
+* Установка modified-версии: `installationFlameMod.adoc`
+* Установка оригинала с ручными патчами: `../installation.adoc` (если есть в родительском проекте)
+* Список патчей: `PATCHES.txt`
+* **Полное тестирование:** `test/run_tests.sh` — см. раздел «Полное автоматическое тестирование» в `installationFlameMod.adoc`
+* Лог тестов: сохраните вывод `bash run_tests.sh 2>&1 | tee ~/run_tests.log` (см. `installationFlameMod.adoc`)
+* Статья: https://www.usenix.org/legacy/event/cset08/tech/full_papers/brauckhoff/brauckhoff_html/

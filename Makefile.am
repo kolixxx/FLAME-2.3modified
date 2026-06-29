@@ -1,0 +1,3 @@
+SUBDIRS = src
+DIST_SUBDIRS = src test
+EXTRA_DIST = COPYING.txt CHANGELOG.txt CREDITS.txt GPL.txt INSTALL.txt MBSD.txt README.txt

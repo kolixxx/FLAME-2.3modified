@@ -1,0 +1,11 @@
+Changes from FLAME Version 2.0 :
+------------------------------------
+
+- Support for IPFix added (IPFixReader, IPFixWriter)
+
+- Support for reading from and writing to sockets instead of pipes
+
+- Support for connecting FLAME to the openIMP tool
+
+- FlowGenerator class has been modified to generate flow records according to a model
+

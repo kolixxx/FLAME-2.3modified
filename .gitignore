@@ -1,0 +1,29 @@
+# Build / configure
+autom4te.cache/
+config.status
+config.log
+Makefile
+src/Makefile
+test/Makefile
+*.o
+*.lo
+*.la
+*.a
+src/.deps/
+src/.libs/
+.stamp
+
+# Local test artifacts
+*.dat
+*.dat.bz2
+*.dat.gz
+pipe
+pipe1
+pipe2
+pipe3
+
+# Editor / OS
+*~
+.DS_Store
+Thumbs.db
+.vscode/

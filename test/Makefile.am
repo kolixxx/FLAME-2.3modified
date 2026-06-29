@@ -1,0 +1,1 @@
+EXTRA_DIST = flame.py generate.py modify.py generate.sh inject.sh modify.sh

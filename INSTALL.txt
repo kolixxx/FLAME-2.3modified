@@ -1,0 +1,25 @@
+PREREQUISITES
+=============
+
+GCC 4.1 or higher
+Python 2.4 or higher (library and headers)
+Boost 1.35 or higher (library and headers)
+
+Note: Using an older version of the Boost library can 
+result in obscure errors during compilation.
+
+INSTALLATION
+============
+
+1) Run ./configure --with-boost-python=boost_python
+2) Run make
+3) Run make install as root
+
+PROBLEMS
+========
+
+You might have to specify the complete name of
+your boost libraries, for example:
+
+--with-boost-python=boost_python-gcc41-mt
+

@@ -1,0 +1,787 @@
+= FLAME 2.3 Modified — установка и первый запуск на Ubuntu 18.04
+Daniela Brauckhoff et al., ETH Zurich (CSG/TIK); патчи для Ubuntu 18.04
+:toc: left
+:toclevels: 3
+:sectnums:
+:icons: font
+:source-highlighter: highlight.js
+:experimental:
+
+== О документе
+
+Руководство по установке и проверке **`flame-2.3modified`** — готовой к сборке версии FLAME 2.3 с патчами для **Ubuntu 18.04 LTS** (GCC 7, embedded Python 2.7, исправленные примеры в `test/`).
+
+Оригинальный проект: https://flame.ee.ethz.ch/ +
+Официальный архив: https://flame.ee.ethz.ch/flame-2.3.tar.gz +
+Статья: https://www.usenix.org/legacy/event/cset08/tech/full_papers/brauckhoff/brauckhoff_html/
+
+[IMPORTANT]
+====
+* Проект ETH **не поддерживается** с 2010 года.
+* В **`flame-2.3modified` патчи уже внесены** — ручное редактирование `HashedTable.h`, `FlowGenerator.cpp` и `FlowModifier.cpp` **не требуется**.
+* Список изменений: `PATCHES.txt` (в этом каталоге).
+* Полное описание всех команд после установки: `manual.adoc` (в этом каталоге).
+* Установка **оригинального** архива с ручными патчами: `../installation.adoc` (если есть родительский проект).
+====
+
+== Что входит в flame-2.3modified
+
+Каталог `flame-2.3modified` — полная копия исходников FLAME 2.3 с изменениями:
+
+[cols="1,2", options="header"]
+|===
+| Файл | Что исправлено
+
+| `src/HashedTable.h`
+| `static constexpr double` — сборка GCC 7+ без ошибки `constexpr needed`
+
+| `src/FlowGenerator.cpp`, `src/FlowModifier.cpp`
+| `Py_SetPythonHome`, `PyRun_String`, корректный `__builtins__` — без `ImportError: __import__ not found`
+
+| `test/generate.py`
+| Отступы Python 2; `self.MAX_FLOWS` вместо `MAX_FLOWS`
+
+| `test/modify.py`
+| Отступы Python 2
+
+| `test/inject.sh`
+| Правильный порядок `FlowMerger pipe3 pipe1 pipe2`; префикс writer без `.dat.bz2`
+
+| `test/run_tests.sh`, `test/test2_modify.sh`
+| Автоматический прогон всех 9 программ (офлайн)
+|===
+
+== Что такое FLAME
+
+FLAME (Flow-Level Anomaly Modeling Engine) — набор из **9 программ** для **офлайн-обработки** flow-трейсов (NetFlow v5/v9, IPFIX): генерация синтетических flows, слияние с фоновым трафиком, фильтрация и запись новых файлов.
+
+Типичный сценарий инъекции аномалии:
+
+[source,text]
+----
+NetFlow-файл (фон)  ──► Reader ──► pipe ──┐
+                                           ├──► Merger ──► pipe ──► Writer ──► новый NetFlow-файл
+Python-модель       ──► Generator ──► pipe ─┘
+----
+
+* **Flow** — одна запись о сетевом потоке (IP, порты, байты, время).
+* **Трейс** — файл с большим числом flows.
+* **Python-модель** — скрипт на **Python 2.7** (`Generator` / `Modifier`).
+* Программы общаются через **именованные каналы FIFO** (`mkfifo`) — только **Linux**.
+
+=== Чем FLAME *не* является
+
+[cols="1,1", options="header"]
+|===
+| Инструмент | Назначение
+
+| **FLAME (ETH Zurich)**
+| Офлайн-инъекция аномалий в NetFlow/IPFIX-трейсы
+
+| https://github.com/DNS-OARC/flamethrower[Flamethrower (DNS-OARC)]
+| Нагрузочное тестирование **DNS**. Другой проект, общего кода нет.
+|===
+
+== Архитектура
+
+После `make install` в `/usr/local/bin/` (или `$prefix/bin`) появляются **9 программ**:
+
+[cols="2,3", options="header"]
+|===
+| Программа | Назначение
+
+| `Netflowv5Reader`, `Netflowv9Reader`, `IPFixReader`
+| Файл(ы) трейса (.bz2, .gz или без сжатия) → pipe
+
+| `Netflowv5Writer`, `Netflowv9Writer`, `IPFixWriter`
+| pipe → файл
+
+| `FlowGenerator`
+| Python-скрипт → синтетические flows → pipe
+
+| `FlowModifier`
+| pipe → фильтрация/изменение по Python → другой pipe
+
+| `FlowMerger`
+| Несколько pipes → один pipe (слияние по времени `last`)
+|===
+
+Внутренний формат — `FlowRecord` (`src/FlowRecord.h`): IPv4, порты, протокол, пакеты, байты, `first`/`last`, TCP-flags.
+
+Python встраивается через **Boost.Python** в `FlowGenerator` и `FlowModifier`. Вспомогательная библиотека для скриптов — `test/flame.py`.
+
+=== Зависимости сборки
+
+[cols="1,2", options="header"]
+|===
+| Компонент | Пакет Ubuntu 18.04
+
+| GCC 4.1+
+| `build-essential`
+
+| Python **2.7**
+| `python2.7`, `python2.7-dev`
+
+| Boost.Python 1.35+
+| `libboost-all-dev` → `libboost_python-py27`
+
+| zlib
+| `zlib1g-dev`
+
+| bzip2
+| `libbz2-dev`, `bzip2`
+|===
+
+[NOTE]
+====
+Пакет `python-is-python2` **отсутствует** в Ubuntu 18.04 — это нормально. При сборке указываем `PYTHON=python2.7` явно.
+====
+
+== Требования к окружению
+
+=== Рекомендуемая ОС
+
+[cols="1,1,2", options="header"]
+|===
+| ОС | Рекомендация | Комментарий
+
+| **Ubuntu 18.04 LTS**
+| ✅ Оптимально
+| Проверено с `flame-2.3modified`
+
+| Ubuntu 20.04+
+| ⚠️ Сложнее
+| Python 2 выпилен из стандартных репозиториев
+
+| Ubuntu 22.04 / 24.04
+| ❌ Не рекомендуется
+| Ручная сборка Python 2.7 и Boost
+
+| Windows (нативно)
+| ❌ Не поддерживается
+| Используйте VM (VirtualBox) с Linux
+|===
+
+=== VirtualBox: как *не* ставить Ubuntu
+
+При создании VM в VirtualBox **7.x** избегайте **Unattended Installation**, если не готовы чинить типичные баги:
+
+* терминал не открывается (крутится «Terminal» в углу);
+* пользователь без `sudo`;
+* сломанная locale (кракозябры в панели).
+
+**Рекомендация:** **Skip Unattended Installation**, обычный установщик Ubuntu, пользователь с правами администратора.
+
+Минимум VM: 2 CPU, 2–4 GB RAM, 20 GB диск.
+
+== Подготовка Ubuntu 18.04
+
+=== Исправление: терминал не открывается
+
+Симптом: «Terminal» с индикатором загрузки, окно не открывается; кракозябры вместо времени.
+
+. *Settings* → *Region & Language*.
+. Смените *Language* (например, *English (United Kingdom)* вместо *English (United States)*).
+. Перезапустите сессию (*Log Out* / *Restart*).
+. Проверьте: `Ctrl+Alt+T`.
+
+=== Исправление: пользователь не в sudoers
+
+Симптом:
+
+[source,text]
+----
+kolix is not in the sudoers file.  This incident will be reported.
+----
+
+. Перезагрузите VM.
+. При загрузке **Shift** / **Esc** (в VirtualBox часто **Right Ctrl + Shift**) → меню GRUB.
+. *Advanced options for Ubuntu* → **(recovery mode)** → *root — Drop to root shell prompt*.
+. Выполните:
+
++
+[source,bash]
+----
+mount -o remount,rw /
+usermod -aG sudo ИМЯ_ПОЛЬЗОВАТЕЛЯ
+reboot
+----
+
+. Проверьте: `sudo apt update`.
+
+== Установка flame-2.3modified
+
+=== Шаг 1. Перенос исходников на VM
+
+Скопируйте каталог **`flame-2.3modified`** на Ubuntu-машину одним из способов:
+
+* общая папка VirtualBox;
+* `scp`, USB-накопитель, архив `.zip` / `.tar.gz`.
+
+На VM каталог должен оказаться, например, в домашней директории:
+
+[source,text]
+----
+/home/ИМЯ_ПОЛЬЗОВАТЕЛЯ/flame-2.3modified/
+----
+
+Проверка:
+
+[source,bash]
+----
+ls ~/flame-2.3modified/configure ~/flame-2.3modified/PATCHES.txt
+----
+
+[NOTE]
+====
+**Не нужно** скачивать `flame-2.3.tar.gz` с сайта ETH и **не нужно** вручную патчить исходники — используйте только `flame-2.3modified`.
+====
+
+=== Шаг 2. Установка пакетов
+
+[source,bash]
+----
+sudo apt update
+sudo apt install -y \
+  build-essential \
+  python2.7 \
+  python2.7-dev \
+  libboost-all-dev \
+  zlib1g-dev \
+  libbz2-dev \
+  bzip2
+----
+
+`wget` не обязателен для установки modified-версии (нужен только если скачиваете архив отдельно).
+
+=== Шаг 3. Проверка зависимостей
+
+[source,bash]
+----
+python2.7 --version
+# Ожидается: Python 2.7.x
+
+ls /usr/include/python2.7/Python.h
+# Должен существовать
+
+ls /usr/lib/x86_64-linux-gnu/libboost_python*
+# Нужна libboost_python-py27.so
+----
+
+Пример корректного вывода:
+
+[source,text]
+----
+/usr/lib/x86_64-linux-gnu/libboost_python-py27.so
+/usr/lib/x86_64-linux-gnu/libboost_python-py27.so.1.65.1
+----
+
+Файлы `libboost_python3*` — для Python 3, FLAME их **не** использует.
+
+=== Шаг 4. Конфигурация и сборка
+
+[source,bash]
+----
+cd ~/flame-2.3modified
+./configure PYTHON=python2.7 --with-boost-python=boost_python-py27
+make -j$(nproc)
+----
+
+Если `configure` не находит Boost:
+
+[source,bash]
+----
+./configure PYTHON=python2.7 --with-boost-python=boost_python
+----
+
+При множестве предупреждений GCC (не ошибок):
+
+[source,bash]
+----
+make CXXFLAGS="-O2 -g -Wno-deprecated-declarations" -j$(nproc)
+----
+
+[IMPORTANT]
+====
+Ошибки `constexpr needed for HashedTable` и `ImportError: __import__` в **modified-версии уже исправлены**. Если они появляются — вы собираете **не** `flame-2.3modified` или файлы были перезаписаны оригиналом. Сверьте с `PATCHES.txt` и при необходимости восстановите каталог.
+====
+
+=== Шаг 5. Установка бинарников
+
+Системная установка (по умолчанию `/usr/local/bin`):
+
+[source,bash]
+----
+sudo make install
+----
+
+Локальная установка без `sudo`:
+
+[source,bash]
+----
+./configure --prefix=$HOME/flame PYTHON=python2.7 --with-boost-python=boost_python-py27
+make -j$(nproc)
+make install
+echo 'export PATH="$HOME/flame/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+----
+
+=== Шаг 6. Проверка установки
+
+[source,bash]
+----
+which Netflowv5Reader FlowGenerator FlowMerger FlowModifier
+ls -1 /usr/local/bin/Netflow* /usr/local/bin/IPFix* /usr/local/bin/Flow*
+----
+
+Должны быть все **9** программ:
+
+* `Netflowv5Reader`, `Netflowv5Writer`
+* `Netflowv9Reader`, `Netflowv9Writer`
+* `IPFixReader`, `IPFixWriter`
+* `FlowGenerator`, `FlowModifier`, `FlowMerger`
+
+=== Шаг 7. Переменная PYTHONHOME (обязательно)
+
+Для `FlowGenerator` и `FlowModifier` перед **каждым** запуском (или один раз в профиле):
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+----
+
+Постоянно — добавьте в `~/.bashrc`:
+
+[source,bash]
+----
+echo 'export PYTHONHOME=/usr' >> ~/.bashrc
+source ~/.bashrc
+----
+
+Без этого embedded Python 2.7 может не найти стандартную библиотеку.
+
+== Первый запуск и проверка
+
+=== Подготовка каталога с примерами
+
+[source,bash]
+----
+cp -r ~/flame-2.3modified/test ~/flame-test
+cd ~/flame-test
+export PYTHONHOME=/usr
+python2.7 -c "import sys; sys.path.append('.'); import flame; print flame.ip2int('127.0.0.1')"
+----
+
+Ожидается число (например `2130706433` для 127.0.0.1).
+
+=== Тест генератора (без NetFlow-файла)
+
+Проверенный на Ubuntu 18.04 сценарий: **FlowGenerator + Netflowv9Writer**.
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-test
+rm -f pipe1 /tmp/flame_test_out*
+mkfifo pipe1
+FlowGenerator pipe1 generate.py &
+Netflowv9Writer pipe1 /tmp/flame_test_out
+rm -f pipe1
+ls -la /tmp/flame_test_out1.dat.bz2
+----
+
+[IMPORTANT]
+====
+**Имя выходного файла:** `Netflowv9Writer` (и `Netflowv5Writer`) **добавляет** к префиксу номер и `.dat.bz2`.
+
+* Префикс `/tmp/flame_test_out` → файл **`/tmp/flame_test_out1.dat.bz2`**
+* Префикс `/tmp/flame_test_out.dat` → **`/tmp/flame_test_out.dat1.dat.bz2`** (неудобно)
+
+Передавайте префикс **без** суффикса `.dat.bz2`.
+====
+
+**Ожидаемый результат:**
+
+* `FG: Number of records processed: 100000` (или меньше, если уменьшили `MAX_FLOWS`)
+* `NW: Number of flow records processed: 100000`
+* Файл `/tmp/flame_test_out1.dat.bz2` с ненулевым размером (пример: ~613 KB за 100k flows)
+
+Строка `NW: error reading record` в конце — **нормально** (конец потока после остановки Generator).
+
+=== Тихий быстрый тест (без тысяч строк в терминале)
+
+[source,bash]
+----
+sed -i 's/MAX_FLOWS = 100000/MAX_FLOWS = 100/' ~/flame-test/generate.py
+sed -i 's/flow.displayFlowHR()/# flow.displayFlowHR()/' ~/flame-test/generate.py
+----
+
+Затем повторите команды из предыдущего раздела.
+
+=== Готовый скрипт generate.sh
+
+В `flame-2.3modified/test/generate.sh` (после `make install`):
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-2.3modified/test
+export EXEDIR=/usr/local/bin
+mkfifo pipe1
+$EXEDIR/FlowGenerator pipe1 generate.py &
+$EXEDIR/Netflowv9Writer pipe1 /tmp/generate_out
+rm -f pipe1
+ls -la /tmp/generate_out1.dat.bz2
+----
+
+=== Полная инъекция (нужен NetFlow v5 файл)
+
+Скопируйте свой трейс, например `my_trace.dat.bz2`, в `~/flame-test/`.
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-test
+
+DATA=my_trace.dat.bz2
+
+mkfifo pipe1 pipe2 pipe3
+Netflowv5Reader "$DATA" pipe1 &
+FlowGenerator pipe2 generate.py &
+FlowMerger pipe3 pipe1 pipe2 &
+Netflowv5Writer pipe3 ${DATA%.dat.bz2}_inj
+rm -f pipe1 pipe2 pipe3
+ls -la ${DATA%.dat.bz2}_inj1.dat.bz2
+----
+
+Порядок `FlowMerger`: **выход**, затем **входы** — `pipe3 pipe1 pipe2`.
+
+Скрипт `test/inject.sh` в modified-версии использует тот же порядок. Имя тестового файла в скрипте — `19991_00040080_1187564400.dat.bz2`; **в архиве его может не быть** — подставьте свой `DATA=`.
+
+=== Модификация / удаление flows (нужен NetFlow v9 файл)
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-test
+
+mkfifo pipe1 pipe2
+Netflowv9Reader my_trace.dat.bz2 pipe1 &
+FlowModifier pipe1 pipe2 modify.py &
+Netflowv9Writer pipe2 /tmp/modified_out
+rm -f pipe1 pipe2
+ls -la /tmp/modified_out1.dat.bz2
+----
+
+Скрипт `test/modify.sh` — аналогичная схема. Подробности API Modifier — в `manual.adoc`.
+
+=== Round-trip (опционально)
+
+Проверка чтения только что записанного v9-файла:
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/flame-test
+mkfifo pipe1
+Netflowv9Reader /tmp/flame_test_out1.dat.bz2 pipe1 &
+Netflowv9Writer pipe1 /tmp/roundtrip_out
+ls -la /tmp/roundtrip_out1.dat.bz2
+rm -f pipe1
+----
+
+== Полное автоматическое тестирование
+
+После установки рекомендуется прогнать **`test/run_tests.sh`** — он проверяет **все 9 программ** в офлайн-режиме **без внешних NetFlow/IPFIX файлов** (данные генерируются внутри тестов).
+
+=== Перенос каталога test на VM
+
+С Windows скопируйте **`flame-2.3modified/test/`** на VM, например:
+
+[source,text]
+----
+/home/kolix/test/
+/home/kolix/flame-test/
+----
+
+Способы: общая папка VirtualBox, ZIP, SCP. **Переустанавливать FLAME не нужно**, если `which FlowGenerator` уже указывает на `/usr/local/bin/`.
+
+[NOTE]
+====
+Если `~/test` лежит на **общей папке VirtualBox** (`/media/sf_...`), она часто смонтирована с **`noexec`** — `./run_tests.sh` даст `Permission denied`. Используйте **`bash run_tests.sh`** или скопируйте каталог в домашнюю директорию: `cp -r ~/test ~/flame-test-local`.
+====
+
+=== Запуск
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/test          # или ~/flame-test, ~/flame-test-local
+chmod +x run_tests.sh   # если каталог не на shared folder
+bash run_tests.sh       # предпочтительно; работает везде
+----
+
+Опции:
+
+[source,bash]
+----
+QUIET=1 ./run_tests.sh              # по умолчанию: 500 flows, без displayFlowHR
+QUIET=0 ./run_tests.sh              # 100000 flows — долго, много вывода
+V5_FILE=/path/to/trace.dat.bz2 bash run_tests.sh   # + опциональный T10
+WORKDIR=/tmp/flame_tests EXEDIR=/usr/local/bin bash run_tests.sh
+----
+
+=== Что делает run_tests.sh
+
+[cols="1,3", options="header"]
+|===
+| Тест | Проверяемые программы
+
+| T01 | `FlowGenerator`, `Netflowv9Writer`
+| T02 | `FlowGenerator`, `Netflowv5Writer`
+| T03 | `Netflowv9Reader`, `Netflowv9Writer` (round-trip v9)
+| T04 | `Netflowv5Reader`, `Netflowv5Writer` (round-trip v5)
+| T05 | `Netflowv9Reader`, `Netflowv5Writer` (конвертация v9→v5)
+| T06 | `Netflowv9Reader`, `FlowModifier`, `Netflowv9Writer`
+| T07 | `Netflowv5Reader`, `FlowGenerator`, `FlowMerger`, `Netflowv5Writer`
+| T08 | `Netflowv9Reader`, `IPFixWriter`
+| T09 | `IPFixReader`, `IPFixWriter` (round-trip IPFIX)
+| T10 | Внешний v5 (только если задан `V5_FILE=`)
+|===
+
+Артефакты: `/tmp/flame_tests/t01_*` … `t09_*`.
+
+=== Ожидаемый результат
+
+[source,text]
+----
+ИТОГ: PASS=9  FAIL=0  SKIP=1
+Все автоматические тесты пройдены.
+----
+
+`SKIP=1` — нормально (нет внешнего NetFlow v5 для T10).
+
+Сохраните вывод для отчёта: `bash run_tests.sh 2>&1 | tee ~/run_tests.log`.
+
+[WARNING]
+====
+* Тесты T08/T09 (IPFIX) могут **долго идти** и печатать много строк `flow received...` — отладочный вывод в исходниках IPFIX. VM может «тормозить»; это не ошибка.
+* `NW:/NR: error reading record` и `inf flows/sec` в конце — **нормально**.
+* При нехватке RAM процесс IPFIX может завершиться с `Killed`; если файл создан и PASS=9 — установка считается рабочей.
+====
+
+=== Скрипт test2_modify.sh
+
+Отдельный прогон цепочки **Reader + Modifier + Writer** (аналог ручного теста 2):
+
+[source,bash]
+----
+export PYTHONHOME=/usr
+cd ~/test
+bash test2_modify.sh
+----
+
+=== Ручные тесты (по одному)
+
+Разделы выше («Тест генератора», «Модификация», «Round-trip») — для пошаговой проверки. В пайплайнах из **трёх процессов** запускайте **Writer последним без `&`**:
+
+[source,bash]
+----
+Netflowv9Reader file.dat.bz2 pipe1 &
+FlowModifier pipe1 pipe2 modify.py &
+Netflowv9Writer pipe2 /tmp/out
+----
+
+== Python-модели (кратко)
+
+Подробное описание — в **`manual.adoc`**.
+
+=== FlowGenerator
+
+* `FlowGenerator <выходной_pipe> <script.py>`
+* Класс **`Generator(FlowGenerator)`**, метод **`pygetFlow()`**
+* Вызов **`self.getFlow(...)`**, остановка **`self.stop()`**
+* Запуск из каталога со скриптом или `sys.path.append(".")`
+
+=== FlowModifier
+
+* `FlowModifier <вход_pipe> <выход_pipe> <script.py>`
+* Класс **`Modifier(FlowModifier)`**, метод **`pymodify()`**
+* **`self.modify(1, ...)`** — оставить flow; **`self.modify(0, ...)`** — удалить
+* Для **каждого** входящего flow нужен ровно один вызов `modify()`
+
+=== flame.py
+
+* `flame.ip2int()` / `flame.int2ip()` — IPv4
+* `flame.time2ms()` / `flame.ms2time()` — время
+* `flame.TCP`, `flame.UDP` — протоколы
+* `flame.Flow` — объект для modify-скриптов
+
+Все скрипты — **Python 2.7**.
+
+== Синтаксис CLI (краткая справка)
+
+Полная таблица всех программ, IPFIX-сокеты и примеры — в **`manual.adoc`**.
+
+[cols="2,3", options="header"]
+|===
+| Программа | Использование
+
+| `Netflowv5Reader` / `Netflowv9Reader`
+| `<файл1> [файл2 ...] <выходной_pipe>`
+
+| `Netflowv5Writer` / `Netflowv9Writer`
+| `<входной_pipe> <префикс_файла>`
+
+| `FlowGenerator`
+| `<выходной_pipe> <script.py>`
+
+| `FlowModifier`
+| `<входной_pipe> <выходной_pipe> <script.py>`
+
+| `FlowMerger`
+| `<выходной_pipe> <вход1> [вход2 ...]`
+
+| `IPFixReader` / `IPFixWriter`
+| См. `IPFixReader -h`, `IPFixWriter -h`
+|===
+
+== Результаты тестирования (Ubuntu 18.04)
+
+Полный автоматический прогон `bash run_tests.sh` на Ubuntu 18.04 (VirtualBox):
+
+[source,text]
+----
+ИТОГ: PASS=9  FAIL=0  SKIP=1
+----
+
+[cols="1,2", options="header"]
+|===
+| Компонент | Статус
+
+| Сборка всех 9 программ
+| ✅
+
+| `FlowGenerator`, `FlowModifier` (Python + патчи)
+| ✅
+
+| NetFlow v5 / v9 Reader и Writer
+| ✅ T01–T06, round-trip, v9→v5
+
+| `FlowMerger` (инъекция v5 + синтетика)
+| ✅ T07 (1002 flows)
+
+| `IPFixReader`, `IPFixWriter`
+| ✅ T08, T09
+
+| IPFix сокеты, `-openIMP`
+| Не входят в run_tests.sh (редко нужны офлайн)
+
+| Внешний «боевой» NetFlow v5
+| Опционально: T10 через `V5_FILE=`
+|===
+
+Подробный лог: сохраните вывод `bash run_tests.sh` (см. выше `tee ~/run_tests.log`).
+
+== Устранение неполадок
+
+[cols="1,2", options="header"]
+|===
+| Симптом | Решение
+
+| `Please specify the boost libraries`
+| `./configure ... --with-boost-python=boost_python-py27`
+
+| `cannot find -lboost_python`
+| `ls /usr/lib/x86_64-linux-gnu/libboost_python*`; укажите точное имя в `--with-boost-python=`
+
+| `Python.h: No such file`
+| `sudo apt install python2.7-dev`
+
+| `cannot find -lpython2.7`
+| `sudo apt install python2.7-dev`
+
+| `ImportError: __import__ not found`
+| Убедитесь, что собираете **`flame-2.3modified`**, не оригинал; `export PYTHONHOME=/usr`; пересоберите: `make -C src FlowGenerator FlowModifier && sudo make install`
+
+| `NameError: MAX_FLOWS`
+| В modified `generate.py` уже `self.MAX_FLOWS`; обновите `~/flame-test/generate.py` из `test/` этого каталога
+
+| `IndentationError` в `.py`
+| Скопируйте заново `test/` из `flame-2.3modified`
+
+| `Generator` / `Modifier` not found
+| Класс в скрипте должен называться **`Generator`** или **`Modifier`**
+
+| Процессы зависают на FIFO
+| Запустите **все** звенья пайплайна; в цепочке из 3 процессов — **Writer последним без `&`**. См. `test2_modify.sh`
+
+| `./run_tests.sh: Bad substitution`
+| Запускайте **`bash run_tests.sh`** (скрипт требует bash, не dash)
+
+| `./run_tests.sh: Permission denied`
+| Shared folder VirtualBox (`noexec`) → **`bash run_tests.sh`** или `cp -r ~/test ~/flame-test-local`
+
+| `run_tests.sh` не найден
+| Скопируйте **`flame-2.3modified/test/`** с Windows на VM
+
+| VM «зависла» при run_tests.sh
+| Нагрузка IPFIX (T08/T09); подождите или увеличьте RAM VM; `QUIET=1` уже уменьшает flows до 500
+
+| Нет выходного файла
+| Ищите `<префикс>1.dat.bz2`, не сам префикс
+
+| `constexpr` / HashedTable при сборке modified
+| Каталог повреждён или не modified — восстановите из `flame-2.3modified`
+
+| Нет тестового `.dat.bz2`
+| Используйте свой NetFlow v5/v9 трейс
+
+| Терминал / sudo / locale в VirtualBox
+| Раздел «Подготовка Ubuntu 18.04» выше
+|===
+
+== Ограничения
+
+* Только **IPv4**.
+* **Python 2.7** (EOL); перенос на Python 3 потребует переписывания C++/Boost.Python.
+* Только **Linux** (FIFO, named pipes).
+* FLAME **не** генерирует реальный сетевой трафик — только файлы.
+* Проект не развивается с 2010 года.
+
+== Лицензия
+
+GNU GPL v2 и Modified BSD — см. `GPL.txt`, `MBSD.txt`, `COPYING.txt` в этом каталоге.
+
+== Связанные документы
+
+[cols="1,2", options="header"]
+|===
+| Файл | Содержание
+
+| `PATCHES.txt`
+| Список всех патчей
+
+| `manual.adoc`
+| Полное руководство: все команды, синтаксис, сценарии
+
+| `../installation.adoc`
+| Установка **оригинального** FLAME 2.3 с ручными патчами (если есть в родительском проекте)
+
+| `installationFlameMod.adoc`
+| Этот документ
+|===
+
+== Краткий чеклист (flame-2.3modified)
+
+. Ubuntu 18.04, рабочий терминал, пользователь в группе `sudo`.
+. Скопировать каталог **`flame-2.3modified`** на VM.
+. `sudo apt install` зависимостей (раздел «Шаг 2»).
+. Проверить `Python.h` и `libboost_python-py27.so`.
+. `cd ~/flame-2.3modified` → `./configure PYTHON=python2.7 --with-boost-python=boost_python-py27`.
+. `make -j$(nproc)` → `sudo make install`.
+. `echo 'export PYTHONHOME=/usr' >> ~/.bashrc` → `source ~/.bashrc`.
+. Скопировать **`flame-2.3modified/test/`** на VM (например `~/test` или `~/flame-test`).
+. **Полный тест:** `cd ~/test` → `bash run_tests.sh` → **`PASS=9 FAIL=0`**.
+. Быстрая проверка вручную: `FlowGenerator` + `Netflowv9Writer` → `/tmp/flame_test_out1.dat.bz2`.
+. Дальнейшая работа: **`manual.adoc`**.

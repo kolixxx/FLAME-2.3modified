@@ -1,0 +1,44 @@
+FLAME 2.3 Modified — список изменений относительно оригинала ETH (flame-2.3.tar.gz)
+================================================================================
+
+1. src/HashedTable.h
+   static const double → static constexpr double (4 константы)
+   Причина: сборка GCC 7+ на Ubuntu 18.04
+
+2. src/FlowGenerator.cpp
+   - Py_SetProgramName / Py_SetPythonHome("/usr")
+   - PyImport_ImportModule("__main__") + PyDict_SetItemString(__builtins__)
+   - PyRun_String вместо boost::python::exec
+   Причина: ImportError __import__ not found при embedded Python 2.7
+
+3. src/FlowModifier.cpp
+   Те же изменения Python, что в FlowGenerator.cpp
+
+4. test/generate.py
+   - Исправлены отступы (Python 2)
+   - MAX_FLOWS → self.MAX_FLOWS в pygetFlow()
+
+5. test/modify.py
+   - Исправлены отступы (Python 2)
+   - else: modifyFlow(flow) — flows не теряются, если не сработали if/elif
+
+6. test/inject.sh
+   - Исправлен порядок аргументов FlowMerger: pipe3 pipe1 pipe2
+   - Writer: префикс выходного файла без .dat.bz2 (Writer сам добавляет N.dat.bz2)
+
+7. test/run_tests.sh, test2_modify.sh
+   - Автоматический прогон всех 9 программ (офлайн, без внешних NetFlow-файлов)
+   - Запуск: bash run_tests.sh (shebang #!/bin/bash)
+
+Рекомендуемая ОС: Ubuntu 18.04 LTS
+Перед запуском FlowGenerator/FlowModifier: export PYTHONHOME=/usr
+
+Сборка:
+  ./configure PYTHON=python2.7 --with-boost-python=boost_python-py27
+  make -j$(nproc)
+  sudo make install
+
+Документация:
+  manual.adoc              — полное руководство по всем командам FLAME
+  installationFlameMod.adoc — установка и тестирование flame-2.3modified
+  ../installation.adoc     — установка оригинального архива с ручными патчами

@@ -1,0 +1,8 @@
+Use of the FLAME software and related source code is subject to the terms 
+of the following licenses:
+
+Gnu Public License (GPL) pursuant to Version 2, June 1991 (see GPL.txt)
+
+Modified BSD License (see MBSD.txt)
+
+NO WARRANTY
